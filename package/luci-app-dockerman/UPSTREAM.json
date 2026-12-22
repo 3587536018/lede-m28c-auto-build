@@ -49,7 +49,9 @@
       "path": "luasrc/controller/dockerman.lua",
       "upstream_path": "applications/luci-app-dockerman/luasrc/controller/dockerman.lua",
       "git_blob_sha1": "ac0668b073467177ea73dcbe8270ce29e498460f",
-      "modified": false
+      "modified": true,
+      "modification": "Render one or many Docker events when Actor or Attributes is missing.",
+      "local_sha256": "4c18675f2da814c17f4a4e7bed24039c7eecfd4ad02f325f57902018f4d8b623"
     },
     {
       "path": "luasrc/model/cbi/dockerman/configuration.lua",
@@ -67,7 +69,9 @@
       "path": "luasrc/model/cbi/dockerman/containers.lua",
       "upstream_path": "applications/luci-app-dockerman/luasrc/model/cbi/dockerman/containers.lua",
       "git_blob_sha1": "a48118ec0c7d3f0fb5d7a416b1ee81906cb0ddb6",
-      "modified": false
+      "modified": true,
+      "modification": "Return a service-unavailable form for failed Docker list requests, including missing HTTP code or invalid body. Handle missing or empty image tags/digests using the container image reference or ID.",
+      "local_sha256": "083617d6ca7984f62af54336ff9d37ee85eeb29fb9b00c94a5be204679e33873"
     },
     {
       "path": "luasrc/model/cbi/dockerman/images.lua",

@@ -1,6 +1,6 @@
 # M28C 定制固件维护交接
 
-更新：2026-11-18。以当前代码、锁文件和实际构建结果为准。
+以当前代码、锁文件和实际构建结果为准。
 
 ## 架构
 
@@ -15,7 +15,8 @@
 - `scripts/customize-public.py`：删除共享工厂密码注入、不兼容旧 LuCI 源及禁用签名验证的命令，按用户最新要求将新生成的无线接口设为启用、SSID `openwr`、无密码；不改已有无线配置。
 - `files/etc/uci-defaults/zzzz-custom`：通用语言、主机名、CPU、QModem 自动检测、服务默认状态。不能加入实机账号和订阅。
 - `files/etc/uci-defaults/99-expand-data`：按用户 2026-11-18 新要求，重刷后的首次启动清空系统盘尾部 p3 并挂载 ext4 `/opt`，不创建或启用 swap。检查点避免挂载失败后重复格式化；正常重启保留新数据。Docker 启动必须通过实际 `/opt` 挂载检查。见 `docs/OPT-RESET.md`。
-- `package/luci-app-m28c`：基于 LuCI RPC 的中文首页和响应式样式。
+- `package/luci-app-m28c` 提供中文首页、响应式样式与只读温度 RPC。
+- `package/m28c-ddns-go` 给锁定版本的 DDNS-Go 补上 LuCI 需要的 UCI 配置和 procd 服务。默认不启动进程。传统 DDNS、翻译和服务商脚本在 defconfig 与最终 manifest 中均禁止入镜。
 - `package/luci-app-m28c-fan`：保留用户提供的 `2026.11.16-r3` 原 IPK，`2026.11.16-r3.m28c1` 按 `UI-CHANGES.json` 仅修正页面对 PWM 指令和实际转动的描述，其余六个文件保留原字节；`scripts/verify-fan-package.py` 在构建前后核对原包、确定的文案派生和实际包安装。Car 原配四线风扇的引脚与转速反馈尚未验证，不能仅凭 PWM 百分比声称已停转或实际全速。见 `docs/FAN.md`。
 - `scripts/customize-ui.py`：iStore 控制器的严格、幂等语言补丁。修复商店及 taskd 的原生 LMO 语言别名漏编问题；必须验收 `iStore.zh-cn.lmo` 和 `lib-tasks.zh-cn.lmo` 的实际词条。
 - `scripts/customize-qmodem.py` 与 `patches/qmodem/`：固定物理 USB 接口身份、槽位变更后复用 UCI 段，以及拨号/监控进程重新绑定。完整说明见 `docs/QMODEM-USB-REBIND.md`。升级 QModem 时补丁哈希不匹配会停止构建。
@@ -34,7 +35,7 @@
 
 项目本地是 Windows，完整交叉编译通过 GitHub Actions。修改后先运行 Python 单元测试、存储 mock、Shell语法检查。UI预览 `tests/ui-preview.html` 只使用明确标记的模拟数据；不能替代真固件验收。
 
-手动构建默认只生成 artifact，定制开发分支不发布。main 定时/推送构建和显式 publish 的main手动构建成功后才创建独立Release。源下载缓存可复用，staging_dir/build_dir 不跨 runner 缓存。
+定制分支推送后，通过全部构建与校验才发布独立 Release。工作流仅允许 main 和 codex/m28c-public-custom 发布。手动构建可取消 publish。源下载缓存可复用，staging_dir/build_dir 不跨 runner 缓存。
 
 构建 #101 已生成两种镜像，但普通 `gzip -t` 把 OpenWrt 在 gzip 后附加的 fwtool 升级元数据判为尾部垃圾并返回 2。必须使用元数据感知校验器，不能删除元数据或忽略所有 gzip 错误。定制开发分支推送新修复时会取消过时构建，其他分支的并发策略不变。
 

@@ -1,0 +1,38 @@
+#!/bin/sh /etc/rc.common
+START=98
+STOP=10
+USE_PROCD=1
+
+start_service() {
+	local enabled listen ttl dns noweb insecure
+	config_load ddns-go || return 1
+	config_get_bool enabled config enabled 0
+	[ "$enabled" = 1 ] || return 0
+
+	config_get listen config listen '[::]:9876'
+	config_get ttl config ttl 300
+	config_get dns config dns
+	config_get_bool noweb config noweb 0
+	config_get_bool insecure config insecure 0
+	case "$ttl" in ''|*[!0-9]*) return 1 ;; esac
+	[ "$ttl" -gt 0 ] || return 1
+
+	# Keep the owner's YAML on the system volume and out of the image.
+	[ ! -L /etc/ddns-go ] || return 1
+	mkdir -p /etc/ddns-go && chmod 0700 /etc/ddns-go &&
+		chown ddns-go:ddns-go /etc/ddns-go || return 1
+
+	procd_open_instance ddns-go
+	procd_set_param command /usr/bin/ddns-go -c /etc/ddns-go/config.yaml -l "$listen" -f "$ttl"
+	[ -z "$dns" ] || procd_append_param command -dns "$dns"
+	[ "$noweb" = 0 ] || procd_append_param command -noweb
+	[ "$insecure" = 0 ] || procd_append_param command -skipVerify
+	procd_set_param user ddns-go
+	procd_set_param group ddns-go
+	procd_set_param respawn 3600 5 5
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger ddns-go
+}

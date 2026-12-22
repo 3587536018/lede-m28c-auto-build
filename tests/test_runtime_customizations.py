@@ -56,6 +56,15 @@ class RuntimeGateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "checkpoint must not be shipped"):
             GATE.verify(self.lede)
 
+    def test_ddns_private_configuration_or_legacy_service_is_rejected(self):
+        for path in ("etc/ddns-go/config.yaml", "etc/init.d/ddns"):
+            target = self.image / path
+            target.parent.mkdir(exist_ok=True, parents=True)
+            target.write_text("not for the public image\n")
+            with self.assertRaisesRegex(ValueError, "Legacy DDNS or private"):
+                GATE.verify(self.lede)
+            target.unlink()
+
     def test_legacy_hook_cannot_coexist_with_replacement(self):
         (self.image / "etc/15-automount").write_text("legacy mount\n")
         with self.assertRaisesRegex(ValueError, "Obsolete automount"):

@@ -157,6 +157,22 @@ class OpenClashGuardTests(unittest.TestCase):
         (directory / "Makefile").write_text(
             f"PKG_NAME:=luci-app-openclash\nPKG_VERSION:={version}\n", encoding="utf-8")
 
+    def test_only_ddns_go_is_present_in_config_and_manifest(self):
+        seed = ROOT / "m28c.config"
+        PREPARE.verify_packages(seed, self.required)
+        self.assertTrue({"ddns-go", "m28c-ddns-go", "luci-app-ddns-go", "luci-i18n-ddns-go-zh-cn"}
+                        <= set(PREPARE.required_packages(self.required)))
+        config = self.root / ".config"
+        for name in ("luci-app-ddns", "luci-i18n-ddns-zh-cn", "ddns-scripts", "ddns-scripts-services",
+                     "ddns-scripts_aliyun", "ddns-scripts_dnspod", "ddns-scripts-cloudflare"):
+            with self.subTest(name=name):
+                config.write_text(seed.read_text() + f"\nCONFIG_PACKAGE_{name}=y\n")
+                with self.assertRaisesRegex(ValueError, "Legacy DDNS"):
+                    PREPARE.verify_packages(config, self.required)
+                self.write_manifest(extra=f"{name} - 1\n")
+                with self.assertRaisesRegex(ValueError, "Legacy DDNS"):
+                    PREPARE.verify_packages(self.manifest, self.required, manifest=True)
+
     def write_manifest(self, app_version=None, core_version=None, extra=""):
         versions = {name: "1" for name in PREPARE.required_packages(self.required)}
         versions["luci-app-openclash"] = app_version or self.app_version

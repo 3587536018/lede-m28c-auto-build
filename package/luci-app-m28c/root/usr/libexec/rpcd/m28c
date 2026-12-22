@@ -1,0 +1,43 @@
+#!/bin/sh
+# Fixed, read-only RPC. Never expose the modem's full base_info or accept paths
+# or configuration sections from the web client. Both readings use millidegrees.
+
+cpu_temperature() {
+	for zone in /sys/class/thermal/thermal_zone*; do
+		case "$(cat "$zone/type" 2>/dev/null)" in
+			soc-thermal|cpu-thermal)
+				awk '/^-?[0-9]+$/ && $1 >= -40000 && $1 <= 150000 {printf "%d", $1; exit}' "$zone/temp" 2>/dev/null
+				return ;;
+		esac
+	done
+}
+
+modem_temperature() {
+	# QModem caches base_info for 10s and uses the appropriate vendor driver.
+	# Skip disabled or unplugged modems even when an old cache still exists.
+	for section in $(uci -q -X show qmodem | sed -n 's/^qmodem\.\([a-zA-Z0-9_]*\)=modem-device$/\1/p'); do
+		[ "$(uci -q get "qmodem.$section.state")" != disabled ] || continue
+		port=$(uci -q get "qmodem.$section.at_port")
+		[ -c "$port" ] || continue
+		ubus -t 2 call qmodem base_info "{\"config_section\":\"$section\"}" 2>/dev/null |
+			jq -r 'first(.modem_info[]? | select(.key == "temperature") | .value)' 2>/dev/null |
+			awk '{
+				gsub(/[[:space:]]/, "")
+				sub(/(°C|℃|C)$/, "")
+				if ($0 ~ /^-?[0-9]+([.][0-9]+)?$/ && $0+0 >= -40 && $0+0 <= 150)
+					printf "%.0f", $0 * 1000
+				exit
+			}'
+		return
+	done
+}
+
+case "$1:$2" in
+	list:) echo '{"temperatures":{}}' ;;
+	call:temperatures)
+		cpu=$(cpu_temperature)
+		modem=$(modem_temperature)
+		printf '{"cpu":%s,"modem":%s}\n' "${cpu:-null}" "${modem:-null}"
+		;;
+	*) exit 1 ;;
+esac

@@ -191,9 +191,18 @@ def verify_packages(path, required_path, manifest=False, lock=None):
             if not separator or not version or name in versions:
                 raise ValueError(f"Invalid or duplicate firmware manifest entry: {line}")
             versions[name] = version
-    names = set(versions) if manifest else None
-    missing = [name for name in required_packages(required_path)
-               if (name not in names if manifest else f"CONFIG_PACKAGE_{name}=y" not in lines)]
+    names = set(versions) if manifest else {
+        line[len("CONFIG_PACKAGE_"):-2] for line in lines
+        if line.startswith("CONFIG_PACKAGE_") and line.endswith("=y")
+    }
+    # LEDE's router profile selects the legacy app and provider scripts by
+    # default. DDNS-Go is independent and its translations must remain enabled.
+    legacy = sorted(name for name in names if
+                    name == "luci-app-ddns" or name.startswith("ddns-scripts") or
+                    (name.startswith("luci-i18n-ddns-") and not name.startswith("luci-i18n-ddns-go-")))
+    if legacy:
+        raise ValueError(f"Legacy DDNS packages in {path.name}: " + ", ".join(legacy))
+    missing = [name for name in required_packages(required_path) if name not in names]
     if missing:
         raise ValueError(f"Required packages missing from {path.name}: " + ", ".join(missing))
     if manifest and lock is not None:

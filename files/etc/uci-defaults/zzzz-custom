@@ -13,11 +13,14 @@ set system.@system[0].timezone='CST-8'
 set system.@system[0].zonename='Asia/Shanghai'
 set network.lan.ipaddr='192.168.1.1'
 set network.lan.netmask='255.255.255.0'
+set network.globals.packet_steering='1'
+set dhcp.@dnsmasq[0].localuse='1'
 EOF
 
 if uci -q get argon.@global[0] >/dev/null; then
     uci set argon.@global[0].primary='#0e7974'
     uci set argon.@global[0].dark_primary='#35b9ad'
+    uci set argon.@global[0].online_wallpaper='none'
 fi
 
 # New radios are generated as the open network "openwr" by mac80211.
@@ -54,14 +57,26 @@ set turboacc.config.fastpath='flow_offloading'
 set turboacc.config.fastpath_fo_hw='0'
 set turboacc.config.fullcone='1'
 set firewall.@defaults[0].fullcone='1'
+set firewall.@defaults[0].fullcone6='0'
+set firewall.@defaults[0].flow_offloading='1'
+set firewall.@defaults[0].flow_offloading_hw='0'
 EOF
 fi
 
 # Enable these services from LuCI after supplying the owner's configuration.
-uci -q set openclash.config.enable='0'
+if [ -f /etc/config/openclash ]; then
+    uci -q batch <<'EOF'
+set openclash.config.enable='0'
+set openclash.config.operation_mode='fake-ip'
+set openclash.config.en_mode='fake-ip-tun'
+set openclash.config.proxy_mode='rule'
+set openclash.config.china_ip_route='1'
+EOF
+fi
 uci -q set upnpd.config.enabled='0'
 uci -q set vsftpd.global.disabled='1'
-for service in openclash vsftpd samba4 ddns ddns-go; do
+# DDNS-Go has an enabled flag and needs its procd reload trigger for LuCI.
+for service in openclash vsftpd samba4; do
     [ ! -x "/etc/init.d/$service" ] || "/etc/init.d/$service" disable
 done
 

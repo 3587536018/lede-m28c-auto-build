@@ -9,19 +9,32 @@ local docker = require "luci.model.docker"
 local m, s, o
 local images, networks, containers, res
 
+local function unavailable_form(response)
+	local description = translate("Docker service is unavailable or returned an invalid response. Check the service and connection settings, then reload this page.")
+	local code = type(response) == "table" and (response.code or response.errorcode or
+		(type(response.headers) == "table" and response.headers.code))
+	if type(code) == "number" then
+		description = description .. " (" .. translate("Error") .. ": " .. code .. ")"
+	end
+	local form = SimpleForm("docker", translate("Docker - Containers"), description)
+	form.submit = false
+	form.reset = false
+	return form
+end
+
 local dk = docker.new()
 res = dk.images:list()
-if res.code <300 then
+if type(res) == "table" and type(res.code) == "number" and res.code >= 200 and res.code < 300 and type(res.body) == "table" then
 	images = res.body
 else
-	return
+	return unavailable_form(res)
 end
 
 res = dk.networks:list()
-if res.code <300 then
+if type(res) == "table" and type(res.code) == "number" and res.code >= 200 and res.code < 300 and type(res.body) == "table" then
 	networks = res.body
 else
-	return
+	return unavailable_form(res)
 end
 
 res = dk.containers:list({
@@ -29,10 +42,10 @@ res = dk.containers:list({
 		all=true
 	}
 })
-if res.code <300 then
+if type(res) == "table" and type(res.code) == "number" and res.code >= 200 and res.code < 300 and type(res.body) == "table" then
 	containers = res.body
 else
-	return
+	return unavailable_form(res)
 end
 
 local urlencode = luci.http.protocol and luci.http.protocol.urlencode or luci.util.urlencode
@@ -75,9 +88,18 @@ function get_containers()
 			end
 		end
 
+		-- Build intermediates may have neither tags nor repository digests.
+		data[index]["_image"] = v.Image or v.ImageID
 		for ii,iv in ipairs(images) do
 			if iv.Id == v.ImageID then
-				data[index]["_image"] = iv.RepoTags and iv.RepoTags[1] or (iv.RepoDigests[1]:gsub("(.-)@.+", "%1") .. ":<none>")
+				local tag = type(iv.RepoTags) == "table" and iv.RepoTags[1]
+				local digest = type(iv.RepoDigests) == "table" and iv.RepoDigests[1]
+				if type(tag) == "string" and tag ~= "" then
+					data[index]["_image"] = tag
+				elseif type(digest) == "string" and digest ~= "" then
+					data[index]["_image"] = digest:gsub("(.-)@.+", "%1") .. ":<none>"
+				end
+				break
 			end
 		end
 

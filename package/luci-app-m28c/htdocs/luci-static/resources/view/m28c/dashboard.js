@@ -7,6 +7,7 @@
 var callBoard = rpc.declare({ object: 'system', method: 'board' });
 var callInfo = rpc.declare({ object: 'system', method: 'info' });
 var callMounts = rpc.declare({ object: 'luci', method: 'getMountPoints', expect: { result: [] } });
+var callTemperatures = rpc.declare({ object: 'm28c', method: 'temperatures' });
 
 // A load average is not CPU utilisation. Keep its unit and all three windows visible.
 function bytes(value) {
@@ -21,13 +22,17 @@ function uptime(value) {
 	if (typeof value !== 'number' || !isFinite(value) || value < 0)
 		return '暂不可用';
 	var days = Math.floor(value / 86400), hours = Math.floor(value / 3600) % 24;
-	return (days ? days + ' 天 ' : '') + hours + ' 时 ' + Math.floor(value / 60) % 60 + ' 分';
+	return [
+		days ? String(days) : '', days ? E('small', {}, '天') : '',
+		String(hours), E('small', {}, '时'), String(Math.floor(value / 60) % 60), E('small', {}, '分')
+	];
 }
 
 function icon(name) {
 	var paths = {
 		clock: 'M12 8v4l3 2 M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18',
 		chip: 'M8 3v3m4-3v3m4-3v3M8 18v3m4-3v3m4-3v3M3 8h3m-3 4h3m-3 4h3m12-8h3m-3 4h3m-3 4h3M6 6h12v12H6zM9 9h6v6H9z',
+		thermometer: 'M9 14V5a3 3 0 0 1 6 0v9a5 5 0 1 1-6 0zM12 9v8m0 0a1 1 0 1 1 0 2 1 1 0 1 1 0-2M18 6h2m-2 4h2',
 		memory: 'M3 6h18v12H3zM7 9v4m5-4v4m5-4v4M7 16v4m5-4v4m5-4v4',
 		disk: 'M5 4h14l3 11v5H2v-5L5 4zM2 15h20M6 17.5h2m3 0h1',
 		signal: 'M5 20v-4m5 4V12m5 8V8m5 12V4',
@@ -79,8 +84,25 @@ function card(title, value, detail, symbol, percentage) {
 		E('div', { 'class': 'm28c-stat-title' }, [E('span', {}, title), icon(symbol)]),
 		E('strong', { 'class': 'm28c-stat-value' }, value),
 		E('div', { 'class': 'm28c-stat-detail' }, detail),
-		percentage == null ? E('div', { 'class': 'm28c-stat-line' }) : meter(percentage, title + ' ' + percentage.toFixed(0) + '%')
+		percentage == null ? '' : meter(percentage, title + ' ' + percentage.toFixed(0) + '%')
 	]);
+}
+
+function temperatureCard(title, value, symbol) {
+	var valid = typeof value === 'number' && isFinite(value) && value >= -40000 && value <= 150000;
+	return E('div', { 'class': 'm28c-temperature' }, [
+		E('div', { 'class': 'm28c-temperature-label' }, [icon(symbol), E('span', {}, title)]),
+		valid ? E('strong', {}, [(value / 1000).toFixed(1), E('small', {}, ' °C')]) :
+			E('span', { 'class': 'm28c-temperature-missing' }, '暂不可用')
+	]);
+}
+
+function renderTemperatures(temperatures) {
+	temperatures = temperatures || {};
+	return [
+		temperatureCard('CPU 温度', temperatures.cpu, 'thermometer'),
+		temperatureCard('模组温度', temperatures.modem, 'signal')
+	];
 }
 
 function renderStats(info, mounts) {
@@ -133,7 +155,7 @@ function groups(menu) {
 		{ title: '网络与系统', subtitle: '接口、无线和日常维护', icon: 'network', tone: 'teal', links: [
 			['网络接口', ['admin/network/network', 'admin/network']],
 			['无线设置', ['admin/network/wireless']],
-			['DDNS', ['admin/services/ddns', 'admin/services/ddns-go', 'admin/nas/ddns-go']],
+			['DDNS-Go', ['admin/services/ddns-go', 'admin/nas/ddns-go']],
 			['系统设置', ['admin/system/system', 'admin/system']]
 		] }
 	];
@@ -154,7 +176,8 @@ function groups(menu) {
 function refreshData() {
 	return Promise.all([
 		L.resolveDefault(callInfo(), {}),
-		L.resolveDefault(callMounts(), null)
+		L.resolveDefault(callMounts(), null),
+		L.resolveDefault(callTemperatures(), {})
 	]);
 }
 
@@ -170,6 +193,7 @@ return view.extend({
 	render: function(data) {
 		var board = data[0], info = data[1][0], mounts = data[1][1], menu = data[2];
 		var stats = E('div', { 'class': 'm28c-stats' }, renderStats(info, mounts));
+		var temperatures = E('div', { 'class': 'm28c-temperatures' }, renderTemperatures(data[1][2]));
 		var status = E('span', { 'class': 'm28c-refresh', role: 'status' });
 		var dataDisk = E('span', { 'class': 'm28c-data-disk' });
 		function updateExtras(latestInfo, latestMounts) {
@@ -182,36 +206,27 @@ return view.extend({
 		}
 		updateExtras(info, mounts);
 		var setupLinks = [
-			link(menu, '设置管理密码', ['admin/system/admin/password', 'admin/system/admin'], 'm28c-button m28c-button-primary'),
-			link(menu, '配置 Wi-Fi', ['admin/network/wireless'], 'm28c-button')
+			link(menu, '管理密码', ['admin/system/admin/password', 'admin/system/admin'], 'm28c-link'),
+			link(menu, 'Wi-Fi 设置', ['admin/network/wireless'], 'm28c-link')
 		].filter(Boolean);
 		var overview = link(menu, '完整系统概览', ['admin/status/overview'], 'm28c-section-link');
 		var node = E('div', { 'class': 'm28c-dashboard' }, [
-			E('link', { rel: 'stylesheet', href: L.resource('m28c/dashboard.css') }),
+			E('link', { rel: 'stylesheet', href: L.resource('m28c/dashboard.css') + '?v=1.1.2' }),
 			E('section', { 'class': 'm28c-hero' }, [
-				E('div', {}, [
-					E('div', { 'class': 'm28c-eyebrow' }, 'MANGOPI / M28C'),
+				E('div', { 'class': 'm28c-identity' }, [
+					E('div', { 'class': 'm28c-eyebrow' }, board.model || 'MangoPi M28C'),
 					E('h2', {}, '设备控制台'),
-					E('p', {}, '连接、应用与存储，一屏掌握。'),
-					E('div', { 'class': 'm28c-device' }, [
-						E('span', {}, board.model || '设备信息暂不可用'),
-						E('span', {}, board.hostname || '—')
-					])
+					E('p', {}, [board.hostname || '—', '  ·  ', board.release && board.release.description || 'LEDE', '  ·  内核 ', board.kernel || '—'])
 				]),
-				E('div', { 'class': 'm28c-hero-mark', 'aria-hidden': 'true' }, [E('span', {}, 'M'), E('small', {}, '28C')])
+				temperatures
 			]),
 			E('div', { 'class': 'm28c-section-heading' }, [E('h3', {}, '设备状态'), status]),
 			stats,
 			E('div', { 'class': 'm28c-system-strip' }, [
-				E('span', {}, '内核 ' + (board.kernel || '—')),
-				E('span', {}, board.release && board.release.description || '固件信息暂不可用'),
-				dataDisk
+				dataDisk,
+				setupLinks.length ? E('div', { 'class': 'm28c-setup-actions' }, setupLinks) : ''
 			]),
-			setupLinks.length ? E('section', { 'class': 'm28c-setup' }, [
-				E('div', {}, [E('h3', {}, '首次使用，从这里开始'), E('p', {}, '设置管理密码，再配置 Wi-Fi 和上网方式。')]),
-				E('div', { 'class': 'm28c-setup-actions' }, setupLinks)
-			]) : null,
-			E('div', { 'class': 'm28c-section-heading' }, [E('h3', {}, '常用功能'), overview]),
+			E('div', { 'class': 'm28c-section-heading' }, [E('h3', {}, '常用功能'), overview || '']),
 			E('div', { 'class': 'm28c-apps' }, groups(menu)),
 			E('p', { 'class': 'm28c-footnote' }, '更多功能可从左侧菜单进入。状态数据来自当前设备。')
 		]);
@@ -219,6 +234,8 @@ return view.extend({
 			return refreshData().then(function(latest) {
 				while (stats.firstChild) stats.removeChild(stats.firstChild);
 				renderStats(latest[0], latest[1]).forEach(function(el) { stats.appendChild(el); });
+				while (temperatures.firstChild) temperatures.removeChild(temperatures.firstChild);
+				renderTemperatures(latest[2]).forEach(function(el) { temperatures.appendChild(el); });
 				updateExtras(latest[0], latest[1]);
 			});
 		}, 10);

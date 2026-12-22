@@ -6,7 +6,7 @@
 #
 # The physical LED is single-colour blue, so the network type is shown by a
 # blink pattern rather than a colour change. The qmodem cell_info cache is
-# preferred; a stale cache falls back to a live query.
+# preferred; a stale cache or missing network mode falls back to a live query.
 
 LED=/sys/class/leds/blue:modem/brightness
 STATE_FILE=/var/run/m28c-modem-led.state
@@ -49,27 +49,29 @@ link_up() {
 	return 1
 }
 
+network_mode() {
+	jq -r 'try (.modem_info[] | select(.key=="network_mode") | .value |
+		select(type=="string")) catch empty' 2>/dev/null | sed -n '/[^[:space:]]/{p;q;}'
+}
+
 read_mode() {
-	json=""
+	val=""
 	if [ -n "$CACHE" ] && [ -s "$CACHE" ]; then
 		now=$(date +%s)
 		mtime=$(stat -c %Y "$CACHE" 2>/dev/null)
 		[ -n "$mtime" ] || mtime=0
 		if [ $((now - mtime)) -lt "$CACHE_MAX_AGE" ]; then
-			json="$(cat "$CACHE" 2>/dev/null)"
+			val="$(network_mode < "$CACHE")"
 		fi
 	fi
-	if [ -z "$json" ] && [ -n "$SECTION" ]; then
-		json="$(/usr/share/qmodem/modem_ctrl.sh cell_info "$SECTION" 2>/dev/null)"
+	if [ -z "$val" ] && [ -n "$SECTION" ]; then
+		val="$(/usr/share/qmodem/modem_ctrl.sh cell_info "$SECTION" 2>/dev/null | network_mode)"
 	fi
-	[ -n "$json" ] || { echo none; return; }
-
-	val="$(printf '%s' "$json" | jq -r 'try (.modem_info[] | select(.key=="network_mode") | .value) catch empty' 2>/dev/null | head -1)"
 	[ -n "$val" ] || { echo none; return; }
 
 	case "$(printf '%s' "$val" | tr 'a-z' 'A-Z')" in
-		*NR*|*5G*) echo nr ;;
-		*)         echo lte ;;
+		*NR*|*5G*|*EN-DC*) echo nr ;;
+		*)                 echo lte ;;
 	esac
 }
 

@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: 'Publish a public release (main branch only)'
+        description: 'Publish verified firmware to Releases (main or codex/m28c-public-custom)'
         type: boolean
-        default: false
+        default: true
   push:
     branches:
       - main
@@ -58,6 +58,11 @@ jobs:
           sh -n files/etc/uci-defaults/96-m28c-modem-led
           sh -n files/etc/uci-defaults/zzzz-m28c-openclash
           sh -n files/etc/rc.local
+          sh -n files/etc/hotplug.d/iface/99-luci-docker-cache
+          sh -n package/m28c-ddns-go/files/ddns-go.init
+          sh -n package/luci-app-m28c/root/usr/libexec/rpcd/m28c
+          node --check package/luci-app-m28c/htdocs/luci-static/resources/view/m28c/dashboard.js
+          node tests/dashboard-test.js
           node --check package/luci-app-m28c-fan/files/www/luci-static/resources/view/m28c-fan/settings.js
       - name: Free runner disk space
         env:
@@ -185,7 +190,10 @@ jobs:
 
   release:
     needs: build
-    if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.publish)
+    if: >-
+      needs.build.result == 'success' &&
+      (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/m28c-public-custom') &&
+      (github.event_name != 'workflow_dispatch' || inputs.publish)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -194,6 +202,14 @@ jobs:
         with:
           name: m28c-public-firmware-${{ github.run_number }}
           path: release_assets/
+      - name: Check release payload
+        working-directory: release_assets
+        run: |
+          set -euo pipefail
+          test "$(cat customization.commit)" = "$GITHUB_SHA"
+          test -s openwrt-rockchip-armv8-widora_mangopi-m28c-ext4-sysupgrade.img.gz
+          test -s openwrt-rockchip-armv8-widora_mangopi-m28c-squashfs-sysupgrade.img.gz
+          sha256sum -c sha256sums
       - name: Set unique release identity
         id: release
         run: |
@@ -202,13 +218,14 @@ jobs:
           echo "tag=m28c-${stamp}-${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
           echo "title=M28C 中文定制版 ${stamp} - ${version}" >> "$GITHUB_OUTPUT"
           cat > release_assets/RELEASE.md <<'EOF'
-          MangoPi M28C 公开定制固件：中文控制台、iStore、QModem、OpenClash、Docker、Homebox。
+          MangoPi M28C 公开定制固件，含中文控制台、CPU 与模组温度、iStore、QModem、OpenClash、Docker、Homebox 和 DDNS-Go。
 
           首次访问 http://192.168.1.1，以 root 登录 LuCI 并设置密码。Wi-Fi 默认启用，名称 openwr，开放网络且无密码。
           固件不预置密码、Wi-Fi 密钥、代理订阅、DDNS 令牌或设备私钥。
-          OpenClash、文件共享和 FTP 需要自行配置并启用。
+          动态域名仅保留 DDNS-Go。请自行配置并启用 DDNS-Go、OpenClash、文件共享和 FTP。
 
-          刷写整张 TF 卡会覆盖卡上的数据，请先备份。源码版本见 sources.lock.json，镜像校验见 sha256sums。
+          **刷机前请将重要数据备份到其他设备。** 整卡写入会覆盖卡上数据。新刷机首次启动会重新格式化系统盘上的 /opt 数据分区，包括容器和卷。请提前导出旧版 /opt 中的 DDNS-Go 配置。
+          源码版本见 sources.lock.json 和 customization.commit，镜像校验见 sha256sums。
           EOF
       - name: Publish firmware
         uses: softprops/action-gh-release@v2
@@ -217,6 +234,8 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: ${{ steps.release.outputs.title }}
           body_path: release_assets/RELEASE.md
+          draft: false
+          prerelease: false
           fail_on_unmatched_files: true
           files: |
             release_assets/*.img.gz

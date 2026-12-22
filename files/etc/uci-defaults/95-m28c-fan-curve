@@ -1,19 +1,20 @@
 #!/bin/sh
-# M28C public fan curve: 50% floor, one 10 C step per level, 100% at 80 C.
+# M28C public fan curve: 30% floor, 40/60/80/100% from 60 to 90 C.
 # The supplied fan package keeps its original bytes; only the running values
 # are adjusted here, after the package's own 90-m28c-fan defaults script.
 [ "$(cat /tmp/sysinfo/board_name 2>/dev/null)" = widora,mangopi-m28c ] || exit 0
 [ -f /etc/config/m28c_fan ] || exit 0
+[ "$(uci -q get m28c.system.initialized)" = 1 ] && exit 0
 
 uci -q batch <<'EOF'
 set m28c_fan.fan.mode='auto'
-set m28c_fan.fan.min_speed='50'
-set m28c_fan.fan.manual_speed='50'
-set m28c_fan.fan.speed1='50'
+set m28c_fan.fan.min_speed='30'
+set m28c_fan.fan.manual_speed='30'
+set m28c_fan.fan.speed1='40'
 set m28c_fan.fan.temp1='60'
-set m28c_fan.fan.speed2='75'
+set m28c_fan.fan.speed2='60'
 set m28c_fan.fan.temp2='70'
-set m28c_fan.fan.speed3='100'
+set m28c_fan.fan.speed3='80'
 set m28c_fan.fan.temp3='80'
 set m28c_fan.fan.speed4='100'
 set m28c_fan.fan.temp4='90'

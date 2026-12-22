@@ -1,0 +1,6 @@
+#!/bin/sh
+# The Lua DockerMan controller checks the daemon when LuCI builds its menu.
+# Discard an early menu without the container tabs when docker comes up.
+if [ "$ACTION" = ifup ] && [ "$INTERFACE" = docker ]; then
+	rm -f /tmp/luci-indexcache*.json
+fi

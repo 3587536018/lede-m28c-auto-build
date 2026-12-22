@@ -7,6 +7,7 @@ unchanged under Lua 5.1, matching the firmware's LuCI compatibility runtime.
 import hashlib
 import json
 from pathlib import Path
+import re
 import unittest
 from urllib.parse import quote
 
@@ -22,7 +23,7 @@ LIB = ROOT / "package/luci-lib-docker"
 
 
 class VendoredSourceTests(unittest.TestCase):
-    def test_upstream_files_are_exact_except_documented_makefile_adaptation(self):
+    def test_upstream_files_are_exact_except_documented_local_adaptations(self):
         for package in (APP, LIB):
             manifest = json.loads((package / "UPSTREAM.json").read_text())
             self.assertEqual("af8a35c38a548a5319349e3ff8ff70820bb0a4b3", manifest["revision"])
@@ -30,10 +31,22 @@ class VendoredSourceTests(unittest.TestCase):
                 with self.subTest(package=package.name, path=entry["path"]):
                     data = (package / entry["path"]).read_bytes()
                     if entry["modified"]:
-                        self.assertEqual("Makefile", entry["path"])
+                        if entry["path"] != "Makefile":
+                            adapted_sources = {
+                                (APP, "luasrc/model/cbi/dockerman/containers.lua"): "a48118ec0c7d3f0fb5d7a416b1ee81906cb0ddb6",
+                                (APP, "luasrc/controller/dockerman.lua"): "ac0668b073467177ea73dcbe8270ce29e498460f",
+                                (LIB, "luasrc/docker.lua"): "346b0ef23542fe53d3aea457c45bbda6327c8bc2",
+                            }
+                            key = package, entry["path"]
+                            self.assertIn(key, adapted_sources)
+                            self.assertEqual(adapted_sources[key], entry["git_blob_sha1"])
+                            self.assertTrue(entry["modification"])
+                            self.assertEqual(entry["local_sha256"], hashlib.sha256(data).hexdigest())
+                            continue
                         text = data.decode().replace(
                             "include $(TOPDIR)/feeds/luci/luci.mk", "include ../../luci.mk"
-                        ).replace("PKG_RELEASE:=1\n", "")
+                        )
+                        text = re.sub(r"^PKG_RELEASE:=\d+\n", "", text, flags=re.MULTILINE)
                         if package == LIB:
                             text = text.replace("PKG_VERSION:=26.005.68630~af8a35c\n", "")
                         data = text.encode()
@@ -58,7 +71,7 @@ configuration = {}
 routes = {}
 local function socket()
     local s = {writes = {}}
-    function s:connect(path) self.path = path; return true end
+    function s:connect(path) self.path = path; return not socket_failure end
     function s:send(data)
         self.writes[#self.writes + 1] = data
         return #data
@@ -180,6 +193,23 @@ class DockerRuntimeTests(unittest.TestCase):
             (APP / "luasrc/model/docker.lua").read_text(encoding="utf-8"))
         self.lua.execute("package.loaded['luci.model.docker'] = docker_model")
 
+    def stub_unavailable_form(self):
+        self.lua.execute('''
+            luci.http = {}; package.loaded['luci.http'] = luci.http
+            function translate(text) return text end
+            function SimpleForm(name, title, description)
+                return {name=name, title=title, description=description}
+            end
+        ''')
+
+    def assert_unavailable_form(self, form, code=None):
+        self.assertIsNotNone(form)
+        self.assertIn("Docker service is unavailable", form["description"])
+        if code is not None:
+            self.assertIn("Error: " + str(code), form["description"])
+        self.assertFalse(form["submit"])
+        self.assertFalse(form["reset"])
+
     def test_library_emits_unversioned_requests_accepted_by_docker_29(self):
         self.respond("/containers/json?all=true", [{"Id": "example", "State": "running"}])
         self.lua.execute("client = docker_library.new({socket_path='/var/run/docker.sock', version='v1.40'})")
@@ -202,6 +232,87 @@ class DockerRuntimeTests(unittest.TestCase):
         self.assertEqual("data", self.lua.eval("client.volumes:list().body.Volumes[1].Name"))
         self.assertEqual("29.1.1", self.lua.eval("client:info().body.ServerVersion"))
 
+    def test_container_list_handles_untagged_missing_and_unlisted_images(self):
+        self.load_model()
+        self.lua.execute("luci.http = {}; package.loaded['luci.http'] = luci.http")
+        cases = [
+            ({"RepoTags": ["example:latest"], "RepoDigests": []}, "example:latest"),
+            ({"RepoTags": [], "RepoDigests": ["registry.example/app@sha256:abc"]},
+             "registry.example/app:<none>"),
+            ({"RepoTags": [], "RepoDigests": []}, "configured-2"),
+            ({}, "configured-3"),
+            ({"RepoTags": None, "RepoDigests": None}, "configured-4"),
+            (None, "configured-5"),
+            ({"RepoTags": [], "RepoDigests": []}, "sha256:" + "6" * 64),
+        ]
+        containers, images = [], []
+        for i, (metadata, _) in enumerate(cases):
+            image_id = "sha256:" + str(i) * 64
+            container = {"Id": "container-" + str(i), "Names": ["/case-" + str(i)],
+                         "Status": "Exited (0)", "ImageID": image_id, "Command": "true"}
+            if i != 6:
+                container["Image"] = "configured-" + str(i)
+            containers.append(container)
+            if metadata is not None:
+                images.append({"Id": image_id, **metadata})
+        self.respond("/images/json", images)
+        self.respond("/networks", [])
+        self.respond("/containers/json?all=true", containers)
+        source = (APP / "luasrc/model/cbi/dockerman/containers.lua").read_text(encoding="utf-8")
+        # Run the real API loading and row mapper before LuCI's form widgets.
+        prefix, marker, _ = source.partition("\nlocal container_list = get_containers()")
+        self.assertTrue(marker)
+        self.lua.execute(prefix)
+        rows = self.lua.eval("get_containers()")
+        for i, (_, expected) in enumerate(cases):
+            with self.subTest(case=i):
+                self.assertEqual(expected, rows["container-" + str(i)]["_image"])
+
+    def test_container_page_handles_real_client_socket_error_shape(self):
+        for page in ("containers",):
+            with self.subTest(page=page):
+                self.setUp()
+                self.load_model()
+                self.stub_unavailable_form()
+                self.lua.globals().socket_failure = True
+                # The real client puts 497 in headers.code, not response.code.
+                response = self.lua.eval("docker_model.new().images:list()")
+                self.assertIsNone(response["code"])
+                self.assertEqual(497, response["headers"]["code"])
+                form = self.lua.execute((APP / ("luasrc/model/cbi/dockerman/" + page + ".lua")).read_text())
+                self.assert_unavailable_form(form, 497)
+
+    def test_container_page_handles_each_failed_or_invalid_http_list_response(self):
+        requests = {
+            "containers": ("/images/json", "/networks", "/containers/json?all=true"),
+        }
+        for page, uris in requests.items():
+            for uri in uris:
+                for code, body in ((503, {"message": "unavailable"}), (200, None), (200, "invalid")):
+                    with self.subTest(page=page, uri=uri, code=code, body=body):
+                        self.setUp()
+                        self.load_model()
+                        self.stub_unavailable_form()
+                        self.respond(uri, body, code)
+                        form = self.lua.execute((APP / ("luasrc/model/cbi/dockerman/" + page + ".lua")).read_text())
+                        self.assert_unavailable_form(form, code)
+
+    def test_container_page_handles_absent_responses_and_errorcode(self):
+        for page in ("containers",):
+            for response in (None, {}, {"errorcode": 111}, {"code": "invalid", "body": []}):
+                with self.subTest(page=page, response=response):
+                    self.setUp()
+                    self.stub_unavailable_form()
+                    self.lua.globals().fixture_response = self.to_lua(response)
+                    self.lua.execute('''
+                        local api = {list=function() return fixture_response end}
+                        package.loaded['luci.model.docker'] = {new=function()
+                            return {images=api, networks=api, containers=api}
+                        end}
+                    ''')
+                    form = self.lua.execute((APP / ("luasrc/model/cbi/dockerman/" + page + ".lua")).read_text())
+                    self.assert_unavailable_form(form, 111 if response == {"errorcode": 111} else None)
+
     def test_container_creation_and_start_preserve_request_body(self):
         self.respond("/containers/create?name=example", {"Id": "created"}, 201)
         self.respond("/containers/created/start", "", 204, "text/plain")
@@ -219,6 +330,30 @@ class DockerRuntimeTests(unittest.TestCase):
         response = self.lua.eval("client.containers:get_archive({id='example', query={path='/data'}}, function(response, source) received=source() end)")
         self.assertEqual(200, response["code"])
         self.assertEqual("archive-bytes", self.lua.globals().received)
+
+    def test_event_stream_and_missing_actor_fields(self):
+        self.load_model()
+        self.lua.execute('''
+            os.time = function() return 42 end
+            luci.template = {render = function(_, args) last_log = args.self.syslog end}
+        ''')
+        self.lua.execute((APP / "luasrc/controller/dockerman.lua").read_text(encoding="utf-8"))
+        render = self.lua.eval("require('luci.controller.dockerman').action_events")
+        url = "/events?until=42"
+        self.respond(url, '{"Type":"network"}\r\n{"Type":"container","Actor":{"ID":"abc"}}\n'
+                          'bad record\n{"Type":"image","Actor":{"Attributes":{"name":"build"}}}\n',
+                     content_type="application/jsonl; charset=utf-8")
+        render()
+        events = self.lua.globals().last_log
+        self.assertIn("Network Name: unknown", events)
+        self.assertIn("Container ID: abc", events)
+        self.assertIn("Image name: build", events)
+        self.respond(url, {"Type": "container", "Action": "start"})
+        render()
+        self.assertIn("container start", self.lua.globals().last_log)
+        self.respond(url, "", content_type="application/jsonl")
+        render()
+        self.assertEqual("", self.lua.globals().last_log)
 
     def test_model_preserves_custom_unix_socket(self):
         self.lua.globals().configuration["socket_path"] = "/run/custom-docker.sock"

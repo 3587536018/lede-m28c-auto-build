@@ -58,6 +58,8 @@ rm -rf package/feeds/luci/luci-app-dockerman package/feeds/luci/luci-lib-docker 
 # Add every project package before OpenWrt scans package metadata.
 python3 "$ROOT_DIR/scripts/verify-fan-package.py"
 test -f "$ROOT_DIR/package/luci-app-m28c/Makefile"
+test -x "$ROOT_DIR/package/luci-app-m28c/root/usr/libexec/rpcd/m28c"
+test -f "$ROOT_DIR/package/m28c-ddns-go/Makefile"
 for custom_package in "$ROOT_DIR"/package/*; do
     test -d "$custom_package" || continue
     test -f "$custom_package/Makefile"
@@ -76,7 +78,7 @@ cc -fsyntax-only -std=c99 -D_GNU_SOURCE -Wall -Wextra \
     feeds/qmodem/application/modem_scan/src/modem_scand.c
 cp "$ROOT_DIR/m28c.config" .config
 
-echo "Generate defconfig"
+echo "Generate defconfig and check DDNS-Go selection against LEDE defaults"
 make prepare-tmpinfo 2>&1 | tee /tmp/tmpinfo.log
 make defconfig
 if ! grep -q '^CONFIG_TARGET_rockchip_armv8_DEVICE_widora_mangopi-m28c=y' .config; then
@@ -133,6 +135,12 @@ fi
 image_dir=bin/targets/rockchip/armv8
 image_base=openwrt-rockchip-armv8-widora_mangopi-m28c
 python3 "$ROOT_DIR/scripts/verify-runtime-customizations.py" "$ROOT_DIR/lede"
+image_root=(build_dir/target-*/root-rockchip)
+test -x "$image_root/usr/bin/ddns-go"
+test -L "$image_root/etc/rc.d/S98ddns-go"
+grep -q 'temperatures' "$image_root/usr/share/rpcd/acl.d/luci-app-m28c.json"
+grep -q 'temperatures' "$image_root/www/luci-static/resources/view/m28c/dashboard.js"
+test -s "$image_root/www/luci-static/resources/view/ddns-go.js"
 python3 "$ROOT_DIR/scripts/verify-fan-package.py" --lede "$ROOT_DIR/lede"
 if [ ! -s "$image_dir/$image_base-ext4-sysupgrade.img.gz" ] || [ ! -s "$image_dir/$image_base-squashfs-sysupgrade.img.gz" ]; then
     echo "Missing image after make; retrying the image target"

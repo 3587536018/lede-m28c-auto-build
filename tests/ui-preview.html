@@ -24,7 +24,7 @@
 <body>
   <div class="preview-bar">
     <strong>界面预览 · 示例数据，未连接设备</strong>
-    <label>场景 <select id="scenario"><option value="normal">正常</option><option value="offline">读取失败</option><option value="empty">无扩展插件</option><option value="zero">刚启动 / 内存耗尽</option></select></label>
+    <label>场景 <select id="scenario"><option value="normal">正常</option><option value="offline">读取失败</option><option value="empty">无扩展插件</option><option value="zero">刚启动 / 内存耗尽</option><option value="unplugged">模组离线</option></select></label>
     <label><input id="dark" type="checkbox">深色</label>
     <span>直接加载包内 dashboard.js 与 CSS</span>
   </div>
@@ -62,7 +62,7 @@
     }
     const menu = { children: {} };
     const routes = ['admin/status/overview', 'admin/system/admin/password', 'admin/system/system', 'admin/system/mounts', 'admin/network/network', 'admin/network/wireless'];
-    if (scenario !== 'empty') routes.push('admin/modem', 'admin/openclash', 'admin/store', 'admin/docker', 'admin/nas/samba4', 'admin/nas/vsftpd', 'admin/services/ddns');
+    if (scenario !== 'empty') routes.push('admin/modem', 'admin/openclash', 'admin/store', 'admin/docker', 'admin/nas/samba4', 'admin/nas/vsftpd', 'admin/services/ddns-go');
     for (const route of routes) {
       let current = menu;
       for (const part of route.split('/')) {
@@ -72,6 +72,7 @@
       }
     }
     const samples = {
+      temperatures: { cpu: 45555, modem: scenario === 'unplugged' ? null : 34000 },
       board: { model: 'MangoPi M28C', hostname: 'M28C', kernel: '6.12.104', release: { description: 'LEDE · M28C 定制版' } },
       info: { uptime: scenario === 'zero' ? 0 : 172860, load: [15728, 10486, 6554], memory: { total: 1024 ** 3, available: scenario === 'zero' ? 0 : 740 * 1024 ** 2 } },
       getMountPoints: [

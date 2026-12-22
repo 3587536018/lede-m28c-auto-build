@@ -64,25 +64,24 @@ function action_events()
 	query["until"] = os.time()
 	local events = dk:events({query = query})
 
-	if events.code == 200 then
-		for _, v in ipairs(events.body) do
-			local date = "unknown"
-			if v and v.time then
-				date = os.date("%Y-%m-%d %H:%M:%S", v.time)
-			end
-
-			local name = v.Actor.Attributes.name or "unknown"
+	if events and events.code == 200 and type(events.body) == "table" then
+		local body = events.body.Type and { events.body } or events.body
+		for _, event in ipairs(body) do
+			local v = type(event) == "table" and event or {}
+			local date = tonumber(v.time) and os.date("%Y-%m-%d %H:%M:%S", tonumber(v.time)) or "unknown"
+			local actor = type(v.Actor) == "table" and v.Actor or {}
+			local attributes = type(actor.Attributes) == "table" and actor.Attributes or {}
+			local name = attributes.name or "unknown"
 			local action = v.Action or "unknown"
+			local id = actor.ID or "unknown"
 
-			if v and v.Type == "container" then
-				local id = v.Actor.ID or "unknown"
+			if v.Type == "container" then
 				logs = logs .. string.format("[%s] %s %s Container ID: %s Container Name: %s\n", date, v.Type, action, id, name)
 			elseif v.Type == "network" then
-				local container = v.Actor.Attributes.container or "unknown"
-				local network = v.Actor.Attributes.type or "unknown"
+				local container = attributes.container or "unknown"
+				local network = attributes.type or "unknown"
 				logs = logs .. string.format("[%s] %s %s Container ID: %s Network Name: %s Network type: %s\n", date, v.Type, action, container, name, network)
 			elseif v.Type == "image" then
-				local id = v.Actor.ID or "unknown"
 				logs = logs .. string.format("[%s] %s %s Image: %s Image name: %s\n", date, v.Type, action, id, name)
 			end
 		end

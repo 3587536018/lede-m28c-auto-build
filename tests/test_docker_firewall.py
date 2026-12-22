@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -49,7 +50,7 @@ class PackagePatchTests(unittest.TestCase):
     def test_patch_reaches_matching_ipk_install_and_has_distinct_release(self):
         self.apply()
         make = (self.package / "Makefile").read_text()
-        self.assertIn("PKG_VERSION:=29.6.1\nPKG_RELEASE:=1.m28c2\n", make)
+        self.assertIn("PKG_VERSION:=29.6.1\nPKG_RELEASE:=1.m28c5\n", make)
         for path in ("files/dockerd.init", "files/m28c-docker.sh", "files/fw4-lan-published.nft",
                      "files/90-m28c-docker-nftables"):
             self.assertIn("./" + path, make)
@@ -293,6 +294,39 @@ class DockerRuntimeTests(unittest.TestCase):
                 self.mountinfo.write_text(self.base_mountinfo + self.opt_mount + binding)
                 self.assert_storage_refused()
 
+    def test_namespace_mounts_allow_start_reload_with_data_root_self_bind(self):
+        binding = "41 40 179:3 /docker /opt/docker rw shared:1 - ext4 /dev/mmcblk1p3 rw\n"
+        namespaces = ("135 23 0:4 net:[4026531840] /tmp/run/docker/netns/default rw - nsfs nsfs rw\n"
+                      "136 23 0:4 mnt:[4026531841] /tmp/run/container/mnt rw - nsfs nsfs rw\n")
+        for records in (self.opt_mount + binding + namespaces,
+                        namespaces + binding + self.opt_mount,
+                        binding + namespaces + self.opt_mount):
+            with self.subTest(records=records):
+                self.mountinfo.write_text(self.base_mountinfo + records)
+                out, _ = self.shell('start_service || exit $?\nreload_service || exit $?')
+                self.assertEqual(["STARTED", "RELOADED"], out.splitlines())
+
+    def test_relative_mount_roots_require_valid_namespace_format_and_nsfs(self):
+        for root, filesystem in (("relative", "nsfs"),
+                                 ("net:[]", "nsfs"),
+                                 ("net:[abc]", "nsfs"),
+                                 ("net:[42", "nsfs"),
+                                 ("net:[42]suffix", "nsfs"),
+                                 ("NET:[42]", "nsfs"),
+                                 ("net:[42]", "ext4"),
+                                 ("relative", "ext4")):
+            with self.subTest(root=root, filesystem=filesystem):
+                self.mountinfo.write_text(self.base_mountinfo + self.opt_mount +
+                                          f"135 23 0:4 {root} /tmp/run/docker/netns/default rw - {filesystem} nsfs rw\n")
+                self.assert_storage_refused()
+
+    def test_namespace_mount_cannot_replace_opt_or_cover_data_root(self):
+        for records in ("135 23 0:4 net:[4026531840] /opt rw - nsfs nsfs rw\n",
+                        self.opt_mount + "135 23 0:4 net:[4026531840] /opt/docker rw - nsfs nsfs rw\n"):
+            with self.subTest(records=records):
+                self.mountinfo.write_text(self.base_mountinfo + records)
+                self.assert_storage_refused()
+
     def test_outside_opt_custom_data_root_does_not_require_opt(self):
         self.mountinfo.write_text(self.base_mountinfo)
         self.pending_storage.write_text("pending")
@@ -347,20 +381,99 @@ cat "$DOCKERD_CONF"
         self.assertIn("dns[]=198.51.100.53", out)
         self.assertNotIn("LEGACY", err)
 
-    def test_dns_uses_bip_then_existing_bridge_then_current_lan(self):
-        cases = (("cfg[dockerd.globals.bip]=172.25.0.1/24\nbridge_address=172.20.0.1", "172.25.0.1"),
-                 ("bridge_address=172.30.0.1", "172.30.0.1"),
-                 ("lan_address=198.51.100.1", "198.51.100.1"))
-        for setup, expected in cases:
-            with self.subTest(expected=expected):
-                out, _ = self.shell(setup + '\nprocess_config || exit $?\ncat "$DOCKERD_CONF"')
-                self.assertIn("dns[]=" + expected, out)
+    def test_start_and_reload_protect_runtime_directory_before_writing_proxy(self):
+        out, _ = self.shell(r'''
+umask 022
+mkdir -p "$DOCKER_CONF_DIR"
+chmod 755 "$DOCKER_CONF_DIR"
+runtime_private=
+chmod() {
+    command chmod "$@" || return $?
+    if [ "$1" = 700 ] && [ "$2" = "$DOCKER_CONF_DIR" ]; then
+        runtime_private=yes
+        echo PRIVATE_RUNTIME
+    fi
+}
+json_dump() {
+    [ "$runtime_private" = yes ] || return 99
+    printf '%s' "$json_lines"
+}
+cfg[dockerd.proxies.http_proxy]=http://user:example@proxy.invalid:3128
+start_service || exit $?
+[ "$runtime_private" = yes ] && [ -s "$DOCKERD_CONF" ] || exit 97
+runtime_private=
+reload_service || exit $?
+[ "$runtime_private" = yes ] && [ -s "$DOCKERD_CONF" ] || exit 98
+stat -c 'RUNTIME_MODE=%a' "$DOCKER_CONF_DIR"
+''')
+        self.assertEqual(2, out.count("PRIVATE_RUNTIME"))
+        self.assertIn("STARTED", out)
+        self.assertIn("RELOADED", out)
+        # Git Bash on Windows emulates chmod; Linux CI checks the real mode.
+        if os.name != "nt":
+            self.assertIn("RUNTIME_MODE=700", out)
 
-    def test_missing_or_invalid_dns_candidates_are_not_guessed(self):
-        for setup in ("lan_address=", "cfg[dockerd.globals.bip]=999.0.0.1/24", "cfg[dockerd.globals.bip]=172.20.0.1/64"):
+    def test_runtime_permission_failure_prevents_start_and_reload(self):
+        out, _ = self.shell(r'''
+chmod() { return 1; }
+start_service && exit 97
+reload_service && exit 98
+true
+''')
+        self.assertNotIn("STARTED", out)
+        self.assertNotIn("RELOADED", out)
+        self.assertFalse((self.root / "daemon/daemon.json").exists())
+
+    def test_no_explicit_dns_leaves_native_resolution_independent_of_network_addresses(self):
+        for setup in ("", "cfg[dockerd.globals.bip]=172.25.0.1/24\nbridge_address=172.20.0.1",
+                      "bridge_address=172.17.0.1", "bridge_address=",
+                      "lan_address=198.51.100.1", "lan_address="):
             with self.subTest(setup=setup):
                 out, _ = self.shell(setup + '\nprocess_config || exit $?\ncat "$DOCKERD_CONF"')
                 self.assertNotIn("dns[]=", out)
+                if "bip" in setup:
+                    self.assertIn("bip=172.25.0.1/24", out)
+
+    def test_start_reload_do_not_inject_dns_after_bridge_or_lan_changes(self):
+        out, _ = self.shell(r'''
+bridge_address=172.17.0.1
+lan_address=192.0.2.1
+start_service || exit $?
+cat "$DOCKERD_CONF"
+bridge_address=
+reload_service || exit $?
+cat "$DOCKERD_CONF"
+lan_address=198.51.100.1
+reload_service || exit $?
+cat "$DOCKERD_CONF"
+''')
+        self.assertIn("STARTED", out)
+        self.assertEqual(2, out.count("RELOADED"))
+        self.assertNotIn("dns[]=", out)
+
+    def test_removing_explicit_dns_removes_generated_override(self):
+        out, _ = self.shell(r'''
+cfg[dockerd.globals.dns]='192.0.2.53'
+process_config || exit $?
+cat "$DOCKERD_CONF"
+unset 'cfg[dockerd.globals.dns]'
+process_config || exit $?
+cat "$DOCKERD_CONF"
+''')
+        self.assertEqual(["dns[]=192.0.2.53"],
+                         [line for line in out.splitlines() if line.startswith("dns[]=")])
+
+    def test_explicit_dns_does_not_require_lan_or_inherit_bridge(self):
+        out, err = self.shell(r'''
+lan_address=
+bridge_address=172.17.0.1
+cfg[dockerd.globals.dns]='192.0.2.53 198.51.100.53'
+process_config || exit $?
+cat "$DOCKERD_CONF"
+''')
+        self.assertEqual(["dns[]=192.0.2.53", "dns[]=198.51.100.53"],
+                         [line for line in out.splitlines() if line.startswith("dns[]=")])
+        self.assertNotIn("DNS", err)
 
     def test_explicit_legacy_backend_retains_legacy_helper(self):
         out, err = self.shell('cfg[dockerd.globals.firewall_backend]=iptables\nprocess_config || exit $?\ncat "$DOCKERD_CONF"')

@@ -25,7 +25,9 @@
       "path": "luasrc/docker.lua",
       "upstream_path": "collections/luci-lib-docker/luasrc/docker.lua",
       "git_blob_sha1": "346b0ef23542fe53d3aea457c45bbda6327c8bc2",
-      "modified": false
+      "modified": true,
+      "modification": "Parse Docker JSON Lines across HTTP chunks and ignore non-record lines.",
+      "local_sha256": "b71d0be8600759fab3f107e7ba853ffffce5e242b02ccb9aa7f110914ab09af6"
     }
   ],
   "license_text": {

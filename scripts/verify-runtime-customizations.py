@@ -12,6 +12,14 @@ import stat
 # Compare installed bytes with the actual patched package inputs, after make.
 # These paths contain public code/defaults, never a running router's config.
 FILES = {
+    "etc/uci-defaults/zzzz-custom": "files/etc/uci-defaults/zzzz-custom",
+    "etc/uci-defaults/95-m28c-fan-curve": "files/etc/uci-defaults/95-m28c-fan-curve",
+    "etc/uci-defaults/96-m28c-modem-led": "files/etc/uci-defaults/96-m28c-modem-led",
+    "etc/uci-defaults/zzzz-m28c-openclash": "files/etc/uci-defaults/zzzz-m28c-openclash",
+    "etc/hotplug.d/iface/99-luci-docker-cache": "files/etc/hotplug.d/iface/99-luci-docker-cache",
+    "usr/libexec/rpcd/m28c": "package/custom/luci-app-m28c/root/usr/libexec/rpcd/m28c",
+    "etc/config/ddns-go": "package/custom/m28c-ddns-go/files/ddns-go.config",
+    "etc/init.d/ddns-go": "package/custom/m28c-ddns-go/files/ddns-go.init",
     "etc/uci-defaults/99-expand-data": "files/etc/uci-defaults/99-expand-data",
     "etc/init.d/dockerd": "feeds/packages/utils/dockerd/files/dockerd.init",
     "etc/config/dockerd": "feeds/packages/utils/dockerd/files/etc/config/dockerd",
@@ -28,6 +36,7 @@ FILES = {
     "etc/init.d/m28c-modem-led": "files/etc/init.d/m28c-modem-led",
 }
 EXECUTABLES = {
+    "usr/libexec/rpcd/m28c", "etc/init.d/ddns-go",
     "etc/init.d/dockerd", "etc/init.d/m28c-automount", "usr/libexec/m28c-automount",
     "etc/uci-defaults/99-expand-data",
     "usr/sbin/m28c-modem-led", "etc/init.d/m28c-modem-led",
@@ -56,6 +65,11 @@ def verify(lede: Path, image_root: Path | None = None) -> int:
         path = image_root / installed
         if path.exists() or path.is_symlink():
             raise ValueError(f"Obsolete automount script remains in image: {installed}")
+    for installed in ("etc/config/ddns", "etc/init.d/ddns", "usr/bin/ddns", "usr/lib/ddns",
+                      "etc/ddns-go/config.yaml", "etc/ddns-go.yaml", "etc/ddns_go_config.yaml"):
+        path = image_root / installed
+        if path.exists() or path.is_symlink():
+            raise ValueError(f"Legacy DDNS or private DDNS-Go data in image: {installed}")
     state = image_root / "etc/m28c-opt-initialized"
     if state.exists() or state.is_symlink():
         raise ValueError("Device-specific storage initialization checkpoint must not be shipped")

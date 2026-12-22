@@ -10,8 +10,11 @@ luci-lib-docker
 luci-app-homebox
 luci-i18n-homebox-zh-cn
 homebox
-luci-app-ddns
+ddns-go
+m28c-ddns-go
 luci-app-ddns-go
+luci-i18n-ddns-go-zh-cn
+jq
 luci-app-vsftpd
 luci-app-openclash
 m28c-openclash-core

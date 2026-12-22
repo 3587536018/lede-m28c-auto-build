@@ -6,15 +6,19 @@
     {
       "path": "files/dockerd.init",
       "sha256": "36573a8260be9392a9adc1e19a5874480a133681bcfcf08b41a214d2ffbad49b",
-      "patched_sha256": "01719a1163841cc551899ad4cea196c48526b959915e249c33b6d1114f1d7982",
+      "patched_sha256": "ce0ead408c682bc1f6fd8c24bf17a4021c5963b1765e9d637bbefd6de40a7a3c",
       "replacements": [
         {
           "old": "\tlocal alt_config_file data_root log_level iptables ip6tables bip\n",
-          "new": "\tlocal alt_config_file data_root log_level iptables ip6tables bip firewall_backend dns_fallback\n"
+          "new": "\tlocal alt_config_file data_root log_level iptables ip6tables bip firewall_backend\n"
         },
         {
           "old": "\t[ -f /etc/config/dockerd ] || {\n",
           "new": "\t. /usr/libexec/m28c-docker.sh\n\t[ -f /etc/config/dockerd ] || {\n\t\tif [ -f /etc/docker/daemon.json ]; then\n\t\t\tm28c_docker_require_json_storage /etc/docker/daemon.json || return 1\n\t\telse\n\t\t\tm28c_docker_require_storage /var/lib/docker || return 1\n\t\tfi\n"
+        },
+        {
+          "old": "\tmkdir -p \"${DOCKER_CONF_DIR}\"\n",
+          "new": "\tmkdir -p \"${DOCKER_CONF_DIR}\"\n\t# The generated JSON can contain authenticated daemon proxy URLs.\n\tchmod 700 \"${DOCKER_CONF_DIR}\" || return 1\n"
         },
         {
           "old": "\t\tln -s \"${alt_config_file}\" \"${DOCKERD_CONF}\"\n",
@@ -30,15 +34,11 @@
         },
         {
           "old": "\tconfig_get storage_driver globals storage_driver \"\"\n",
-          "new": "\tconfig_get storage_driver globals storage_driver \"\"\n\n\tif [ \"${firewall_backend}\" = \"nftables\" ]; then\n\t\tm28c_docker_validate_policy || return 1\n\t\t[ -n \"${dns}\" ] || dns_fallback=$(m28c_docker_default_dns \"${bip}\")\n\tfi\n"
+          "new": "\tconfig_get storage_driver globals storage_driver \"\"\n\n\tif [ \"${firewall_backend}\" = \"nftables\" ]; then\n\t\tm28c_docker_validate_policy || return 1\n\tfi\n"
         },
         {
           "old": "\tjson_add_boolean \"ip6tables\" \"${ip6tables}\"\n",
           "new": "\tjson_add_boolean \"ip6tables\" \"${ip6tables}\"\n\t[ -z \"${firewall_backend}\" ] || json_add_string \"firewall-backend\" \"${firewall_backend}\"\n"
-        },
-        {
-          "old": "\t[ -z \"${dns}\" ] || json_close_array\n",
-          "new": "\t[ -z \"${dns}\" ] || json_close_array\n\tif [ -n \"${dns_fallback}\" ]; then\n\t\tjson_add_array \"dns\"\n\t\tjson_add_string \"\" \"${dns_fallback}\"\n\t\tjson_close_array\n\tfi\n"
         },
         {
           "old": "\t[ \"${iptables}\" -eq \"1\" ] && config_foreach iptables_add_blocking_rule firewall\n",
@@ -65,7 +65,7 @@
     {
       "path": "files/etc/config/dockerd",
       "sha256": "02554bdfba95523261fc214a0a992b192ef4879ebdacbb5072635a77dfa567d0",
-      "patched_sha256": "1ed3e3e7d5a417be564ad035805f233072f1e9caeb5d5375e6b3bbc49106791e",
+      "patched_sha256": "554a8bde132a2330551479cbcfe699ea90cd8907f5bb965dd909de43985384ff",
       "replacements": [
         {
           "old": "\toption iptables '1'\n",
@@ -73,18 +73,18 @@
         },
         {
           "old": "# Docker doesn't work well out of the box with fw4. This is because Docker relies on a compatibility layer that\n# naively translates iptables rules. For the best compatibility replace the following dependencies:\n# `firewall4` -> `firewall`\n# `iptables-nft` -> `iptables-zz-legacy`\n# `ip6tables-nft` -> `ip6tables-zz-legacy`\n\n# Docker undermines the fw3 rules. By default all external source IPs are allowed to connect to the Docker host.\n# See https://docs.docker.com/network/iptables/ for more details.\n\n# firewall config changes are only additive i.e firewall will need to be restarted first to clear old changes,\n# then docker restarted to load in new changes.\n",
-          "new": "# Docker 29 native nftables uses firewall4 policy for the default docker0 bridge.\n# WAN blocking, outbound forwarding and LAN published ports are installed once.\n# Adjust these policies in firewall4; custom legacy extra_iptables_args and\n# blocked interfaces other than wan are rejected until explicitly migrated.\n# An explicit globals.dns list is preserved; otherwise use the router DNS.\n"
+          "new": "# Docker 29 native nftables uses firewall4 policy for the default docker0 bridge.\n# WAN blocking, outbound forwarding and LAN published ports are installed once.\n# Adjust these policies in firewall4; custom legacy extra_iptables_args and\n# blocked interfaces other than wan are rejected until explicitly migrated.\n# An explicit globals.dns list is preserved; otherwise keep Docker's native DNS.\n"
         }
       ]
     },
     {
       "path": "Makefile",
       "sha256": "44aea8585e78623c5904e408c7281eb37d048f55c5eb2a4e4b5b294fd46c39e7",
-      "patched_sha256": "7cd20e55274e5b57b4d36c23aa9ef899982c96f53cd8e6c0fb16e9b05b31c069",
+      "patched_sha256": "c03a31ae72b0cc74505fb50be86dad28ec70019003ae8d2073b6e27e2cab3d00",
       "replacements": [
         {
           "old": "PKG_RELEASE:=1\n",
-          "new": "PKG_RELEASE:=1.m28c2\n"
+          "new": "PKG_RELEASE:=1.m28c5\n"
         },
         {
           "old": "    +containerd \\\n",

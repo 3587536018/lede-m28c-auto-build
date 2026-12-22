@@ -357,7 +357,20 @@ local gen_api = function(_table, http_method, api_group, api_action)
 
 		local response = call_docker(self.options, http_method, api_group, _api_action, name_or_id, request, callback)
 
-		if response.headers and response.headers["Content-Type"] == "application/json" then
+		local content_type = response.headers and response.headers["Content-Type"]
+		local media = type(content_type) == "string" and content_type:match("^[^; ]+")
+		if media == "application/jsonl" or media == "application/x-ndjson" then
+			-- Docker 29 events are JSON Lines. HTTP chunks may split a record
+			-- or carry several records. Keep a single event in a list, too.
+			local records = {}
+			for line in table.concat(response.body):gmatch("[^\r\n]+") do
+				local ok, record = pcall(json_parse, line)
+				if ok and type(record) == "table" then
+					records[#records+1] = record
+				end
+			end
+			response.body = records
+		elseif media == "application/json" then
 			if #response.body == 1 then
 				response.body = json_parse(response.body[1])
 			else

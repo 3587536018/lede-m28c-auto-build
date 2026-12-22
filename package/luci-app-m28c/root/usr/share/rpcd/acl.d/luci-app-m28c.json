@@ -1,10 +1,11 @@
 {
   "luci-app-m28c": {
-    "description": "Read system and filesystem capacity for the M28C dashboard",
+    "description": "Read system, storage and temperature data for the M28C dashboard",
     "read": {
       "ubus": {
         "system": ["board", "info"],
-        "luci": ["getMountPoints"]
+        "luci": ["getMountPoints"],
+        "m28c": ["temperatures"]
       }
     }
   }
